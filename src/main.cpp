@@ -421,6 +421,11 @@ int main(int argc, char **argv) {
 
         int hasNoData = FALSE;
         double nodata = band->GetNoDataValue(&hasNoData);
+        const bool nanNoData = std::isnan(nodata);
+        const auto validElevation = [nodata, nanNoData](double z){
+            return nanNoData ? !std::isnan(z) : z != nodata;
+        };
+
 
         if (hasNoData){
             logWriter("NoData value: %.18g\n", nodata);
@@ -502,7 +507,7 @@ int main(int argc, char **argv) {
                         }
                         for (int x = 0; x < blockSizeX + blockXPad; x++){
                             float z = (rasterData + t * (blockSizeX + 1))[x];
-                            if (z != nodata){
+                            if (validElevation(z)){
                                 empty = false;
                                 y = blockSizeY + blockYPad; // Exit outer loop
                                 break;
@@ -570,9 +575,9 @@ int main(int argc, char **argv) {
                         else t1.deleted = 0;
 
                         if (!hasNoData ||
-                           ((*Simplify::vertices[t])[t1.v[0]].p.z != nodata &&
-                            (*Simplify::vertices[t])[t1.v[1]].p.z != nodata &&
-                            (*Simplify::vertices[t])[t1.v[2]].p.z != nodata)){
+                           (validElevation((*Simplify::vertices[t])[t1.v[0]].p.z) &&
+                            validElevation((*Simplify::vertices[t])[t1.v[1]].p.z) &&
+                            validElevation((*Simplify::vertices[t])[t1.v[2]].p.z))){
                             Simplify::triangles[t]->push_back(t1);
                         }
 
@@ -584,9 +589,9 @@ int main(int argc, char **argv) {
                         else t2.deleted = 0;
 
                         if (!hasNoData ||
-                           ((*Simplify::vertices[t])[t2.v[0]].p.z != nodata &&
-                            (*Simplify::vertices[t])[t2.v[1]].p.z != nodata &&
-                            (*Simplify::vertices[t])[t2.v[2]].p.z != nodata)){
+                           (validElevation((*Simplify::vertices[t])[t2.v[0]].p.z) &&
+                            validElevation((*Simplify::vertices[t])[t2.v[1]].p.z) &&
+                            validElevation((*Simplify::vertices[t])[t2.v[2]].p.z))){
                             Simplify::triangles[t]->push_back(t2);
                         }
 
@@ -624,7 +629,9 @@ int main(int argc, char **argv) {
         delete[] rasterData;
         GDALClose(dataset);
 
-        if (numBlocks > 1){
+        if (numBlocks == 0){
+            writePly(OutputFile.value, 0);
+        }else if (numBlocks > 1){
             // Merge
             logWriter("Merge step...\n");
 
