@@ -40,14 +40,6 @@ typedef struct Point2D{
    Point2D(double x, double y): x(x), y(y){}
 } Point2D;
 
-typedef struct BoundingBox{
-    Point2D max;
-    Point2D min;
-
-    BoundingBox(): max(Point2D()), min(Point2D()){}
-    BoundingBox(Point2D min, Point2D max): max(max), min(min){}
-} BoundingBox;
-
 typedef struct PlyPoint{
     float x;
     float y;
@@ -119,14 +111,8 @@ void logArgs(cmdLineReadable* params[], Logger& logWriter){
     }
 }
 
-Point2D geoLoc(float xloc, float yloc, double *affine){
+Point2D geoLoc(double xloc, double yloc, const double *affine){
     return Point2D(affine[0] + xloc*affine[1] + yloc*affine[2], affine[3] + xloc*affine[4] + yloc*affine[5]);
-}
-
-BoundingBox getExtent(GDALDataset *dataset){
-    double affine[6];
-    dataset->GetGeoTransform(affine);
-    return BoundingBox(geoLoc(0, dataset->GetRasterYSize(), affine), geoLoc(dataset->GetRasterXSize(), 0, affine));
 }
 
 void writePly(const std::string &filename, int thread){
@@ -367,26 +353,19 @@ void simplify(int target_count, int thread){
 }
 
 // From grid X/Y to world X/Y
-void transform(const BoundingBox &extent, int thread){
-    double ext_width = extent.max.x - extent.min.x;
-    double ext_height = extent.max.y - extent.min.y;
-
-    double center_x = 0.0;
-    double center_y = 0.0;
-
+void transform(const double *affine, int thread){
+    Point2D center;
     if (Rtc.set){
-        center_x = (extent.min.x + extent.max.x) / 2.0;
-        center_y = (extent.min.y + extent.max.y) / 2.0;
-        logWriter("Relative to center (RTC) coordinate set to (%f, %f)\n", center_x, center_y);
+        center = geoLoc(arr_width / 2.0, arr_height / 2.0, affine);
+        logWriter("Relative to center (RTC) coordinate set to (%f, %f)\n", center.x, center.y);
     }
 
     for(Simplify::Vertex &v : *Simplify::vertices[thread]){
-        v.p.x = extent.min.x + (static_cast<double>(v.p.x) / static_cast<double>(arr_width)) * ext_width - center_x;
-        v.p.y = extent.max.y - (static_cast<double>(v.p.y) / static_cast<double>(arr_height)) * ext_height - center_y;
+        const Point2D world = geoLoc(v.p.x, v.p.y, affine);
+        v.p.x = world.x - center.x;
+        v.p.y = world.y - center.y;
     }
 }
-
-BoundingBox extent;
 
 int main(int argc, char **argv) {
     cmdLineParse( argc-1 , &argv[1] , params );
@@ -413,9 +392,9 @@ int main(int argc, char **argv) {
         arr_height = dataset->GetRasterYSize();
 
         logWriter("Raster Size is %dx%d\n", arr_width, arr_height);
-        extent = getExtent(dataset);
-
-        logWriter("Extent is (%f, %f), (%f, %f)\n", extent.min.x, extent.max.x, extent.min.y, extent.max.y);
+        double affine[6];
+        dataset->GetGeoTransform(affine);
+        logWriter("GeoTransform: %g %g %g %g %g %g\n", affine[0], affine[1], affine[2], affine[3], affine[4], affine[5]);
 
         GDALRasterBand *band = dataset->GetRasterBand(BandNum.value);
 
@@ -608,7 +587,7 @@ int main(int argc, char **argv) {
                 simplify(target_count, t);
 
                 if (numBlocks <= 1){
-                    transform(extent, t);
+                    transform(affine, t);
                     logWriter("Single block, saving to PLY\n");
                     saveFinal(OutputFile.value, t, EdgeSwapThreshold.value);
                 }else{
@@ -656,7 +635,7 @@ int main(int argc, char **argv) {
             logWriter("Simplifying final mesh...\n");
             int target_count = std::min(MaxVertexCount.value * 2, static_cast<int>(Simplify::triangles[0]->size()));
             simplify(target_count, 0);
-            transform(extent, 0);
+            transform(affine, 0);
             saveFinal(OutputFile.value, 0, EdgeSwapThreshold.value);
         }
 
