@@ -516,13 +516,6 @@ namespace Simplify
                 loopj(0,3) (*vertices[thread])[t.v[j]].q =
                     (*vertices[thread])[t.v[j]].q+SymetricMatrix(n.x,n.y,n.z,-n.dot(p[0]));
 			}
-            loopi(0,triangles[thread]->size())
-			{
-				// Calc Edge Error
-                Triangle &t=(*triangles[thread])[i];vec3f p;
-                loopj(0,3) t.err[j]=calculate_error(t.v[j],t.v[(j+1)%3],p,thread);
-				t.err[3]=min(t.err[0],min(t.err[1],t.err[2]));
-			}
 		}
 
 		// Init Reference ID list
@@ -595,6 +588,14 @@ namespace Simplify
 				}
 				loopj(0,vcount.size()) if(vcount[j]==1)
                     (*vertices[thread])[vids[j]].border=1;
+			}
+
+            loopi(0,triangles[thread]->size())
+			{
+				// Calc Edge Error
+                Triangle &t=(*triangles[thread])[i];vec3f p;
+                loopj(0,3) t.err[j]=calculate_error(t.v[j],t.v[(j+1)%3],p,thread);
+				t.err[3]=min(t.err[0],min(t.err[1],t.err[2]));
 			}
 		}
 	}
