@@ -288,12 +288,10 @@ void readBin(const std::string &filename, int blockX, int blockY, int thread){
     f.read(reinterpret_cast<char *>(&vcount), sizeof(vcount));
     f.read(reinterpret_cast<char *>(&tcount), sizeof(tcount));
 
-    int blockXPad = blockWidth - blockSizeX;
-    int blockYPad = blockHeight - blockSizeY;
-    int xOffset = blockX * blockSizeX - blockXPad;
-    int yOffset = blockY * blockSizeY - blockYPad;
+    int xOffset = blockX * blockSizeX - (blockX > 0);
+    int yOffset = blockY * blockSizeY - (blockY > 0);
 
-    int ptvidMapSize = arr_height * (subY - 1) + arr_width * (subX - 1) + 1;
+    int ptvidMapSize = arr_height * (subX - 1) + arr_width * (subY - 1) + 1;
     int ptvidYOffset = arr_height * (subX - 1) + 1;
     if (pointToVertexIdMap == nullptr){
         pointToVertexIdMap = new long[ptvidMapSize];
@@ -433,26 +431,16 @@ int main(int argc, char **argv) {
         logWriter("Reading raster...\n");
         logWriter("Total vertices before simplification: %llu\n", vertex_count);
 
-        int qtreeLevelsX = 0;
-        while(true){
-            subX = (int)pow(2, qtreeLevelsX);
-            blockSizeX = arr_width / subX;
-            if (blockSizeX > MaxTileLength.value){
-                qtreeLevelsX++;
-            }else{
-                break;
-            }
-        }
-        int qtreeLevelsY = 0;
-        while(true){
-            subY = (int)pow(2, qtreeLevelsY);
-            blockSizeY = arr_height / subY;
-            if (blockSizeY > MaxTileLength.value){
-                qtreeLevelsY++;
-            }else{
-                break;
-            }
-        }
+        const auto tileSize = [](int length, int limit){
+            int size = length;
+            while (size > limit && size > 1)
+                size = 1 + (size - 1) / 2;
+            return size;
+        };
+        blockSizeX = tileSize(arr_width, MaxTileLength.value);
+        blockSizeY = tileSize(arr_height, MaxTileLength.value);
+        subX = 1 + (arr_width - 1) / blockSizeX;
+        subY = 1 + (arr_height - 1) / blockSizeY;
 
         int numBlocks = subX * subY;
 
@@ -488,23 +476,25 @@ int main(int argc, char **argv) {
                     int blockYPad = blockY == 0 ? 0 : 1; // Blocks > 0 need to re-add a row for seamless meshing
                     int xOffset = blockX * blockSizeX - blockXPad;
                     int yOffset = blockY * blockSizeY - blockYPad;
+                    const int width = std::min(blockSizeX + blockXPad, arr_width - xOffset);
+                    const int height = std::min(blockSizeY + blockYPad, arr_height - yOffset);
 
                     logWriter("Scanning block (%d,%d)\n", blockX, blockY);
 
                     bool empty = true;
 
                     omp_set_lock(&readLock);
-                    for (int y = 0; y < blockSizeY + blockYPad; y++){
-                        if (band->RasterIO( GF_Read, xOffset, yOffset + y, blockSizeX + blockXPad, 1,
-                                            rasterData + t * (blockSizeX + 1), blockSizeX + blockXPad, 1, GDT_Float32, 0, 0 ) == CE_Failure){
+                    for (int y = 0; y < height; y++){
+                        if (band->RasterIO( GF_Read, xOffset, yOffset + y, width, 1,
+                                            rasterData + t * (blockSizeX + 1), width, 1, GDT_Float32, 0, 0 ) == CE_Failure){
                             std::cerr << "Cannot access raster data" << std::endl;
                             exit(EXIT_FAILURE);
                         }
-                        for (int x = 0; x < blockSizeX + blockXPad; x++){
+                        for (int x = 0; x < width; x++){
                             float z = (rasterData + t * (blockSizeX + 1))[x];
                             if (z != nodata){
                                 empty = false;
-                                y = blockSizeY + blockYPad; // Exit outer loop
+                                y = height; // Exit outer loop
                                 break;
                             }
                         }
@@ -533,6 +523,8 @@ int main(int argc, char **argv) {
                 int blockYPad = blockY == 0 ? 0 : 1; // Blocks > 0 need to re-add a row for seamless meshing
                 int xOffset = blockX * blockSizeX - blockXPad;
                 int yOffset = blockY * blockSizeY - blockYPad;
+                const int width = std::min(blockSizeX + blockXPad, arr_width - xOffset);
+                const int height = std::min(blockSizeY + blockYPad, arr_height - yOffset);
 
                 Simplify::vertices[t]->clear();
                 Simplify::triangles[t]->clear();
@@ -540,13 +532,13 @@ int main(int argc, char **argv) {
                 logWriter("Processing block (%d,%d)\n", blockX, blockY);
 
                 omp_set_lock(&readLock);
-                for (int y = 0; y < blockSizeY + blockYPad; y++){
-                    if (band->RasterIO( GF_Read, xOffset, yOffset + y, blockSizeX + blockXPad, 1,
-                                        rasterData + t * (blockSizeX + 1), blockSizeX + blockXPad, 1, GDT_Float32, 0, 0 ) == CE_Failure){
+                for (int y = 0; y < height; y++){
+                    if (band->RasterIO( GF_Read, xOffset, yOffset + y, width, 1,
+                                        rasterData + t * (blockSizeX + 1), width, 1, GDT_Float32, 0, 0 ) == CE_Failure){
                         std::cerr << "Cannot access raster data" << std::endl;
                         exit(EXIT_FAILURE);
                     }
-                    for (int x = 0; x < blockSizeX + blockXPad; x++){
+                    for (int x = 0; x < width; x++){
                         Simplify::Vertex v;
                         v.p.x = xOffset + x;
                         v.p.y = yOffset + y;
@@ -557,8 +549,8 @@ int main(int argc, char **argv) {
                 }
                 omp_unset_lock(&readLock);
 
-                unsigned int cols = blockSizeX + blockXPad;
-                unsigned int rows = blockSizeY + blockYPad;
+                unsigned int cols = width;
+                unsigned int rows = height;
 
                 for (unsigned int y = 0; y < rows - 1; y++){
                     for (unsigned int x = 0; x < cols - 1; x++){
@@ -615,7 +607,7 @@ int main(int argc, char **argv) {
                     // logWriter("Writing to binary file...");
                     std::stringstream ss;
                     ss << OutputFile.value << "." << blockX << "-" << blockY << ".bin";
-                    writeBin(ss.str(), blockSizeX + blockXPad, blockSizeY + blockYPad, t);
+                    writeBin(ss.str(), width, height, t);
                     // logWriter(" done!\n");
                 }
             }
